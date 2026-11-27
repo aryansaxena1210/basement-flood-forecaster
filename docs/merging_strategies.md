@@ -99,8 +99,9 @@ Missing rainfall is preserved as blank.
    not information available at prediction time.
 5. Dataset B's rainfall_today must only be used when
    that observation would actually be available.
-6. These are experimental datasets. Predictive performance
-   has not yet been evaluated.
+6. These are experimental datasets. Dataset D has a preliminary next-day
+   feature comparison. Dataset B and C1/C2 have preliminary exploratory model
+   comparisons in `src/models/compare_datasets_b_c.py`.
 7. Old weather forecasts were never saved. rain_tomorrow_in is
    a perfect forecast, so a model trained and tested on it will
    do somewhat worse live. rain_tomorrow_forecast_in
@@ -132,3 +133,54 @@ All three scripts require data/processed/daily.csv.
 - Evaluate models using chronological train/test splits
 - Coordinate feature selection and evaluation with Prince
 
+## Exploratory Models for B, C1, and C2
+
+Run from the project root:
+
+```text
+python -m src.models.compare_datasets_b_c
+```
+
+The script compares a seasonal-median baseline, Ridge, and Lasso with
+expanding year-based train/test splits. For Dataset B it compares prior-rain
+inputs with a separate retrospective version that also includes same-day rain.
+For C1 and C2 it predicts their three-day complaint total. The C windows are
+split so training windows end before the test year and test windows stay inside
+that year; this keeps windows from sharing dates across the train/test
+boundary.
+
+These are not scores for one common forecasting task. Dataset B predicts one
+day's complaints, while C1/C2 predict a three-day total. C1 uses the starting
+day's actual rain, which is not fully known when that day starts. C2 uses rain
+from the same three days as the target. Therefore, C1 and C2 scores describe
+relationships using observed rain, not deployable forecast performance.
+
+## Next-Day Model Comparison
+
+Use Dataset D for next-day complaint-count model comparisons because each row
+has one prediction date and the following day's complaint count as its target.
+Do not compare its scores directly with C1 or C2: those predict a three-day
+complaint total instead.
+
+Run the forecast-safe feature comparison from the project root:
+
+```text
+python -m src.models.compare_next_day_features
+```
+
+The script compares calendar-only inputs, forecast rain, recent observed rain,
+and those rain inputs plus the latest complete complaint count. It uses the
+same expanding year-by-year split for all models, with 2019 for training only
+and 2020 onward for testing. It does not use `rain_today_in` (the full day's
+rain is not yet known at prediction time), `rain_tomorrow_in` (actual future
+rain), or `is_spike_tomorrow` as a model input.
+
+Dataset B's two-days-before-target rainfall corresponds to Dataset D's
+`rain_yesterday_in`; the other B rain values are not safe next-day inputs as
+provided. C1 and C2 keep their three-day-total target and should be evaluated
+as separate research questions, not mixed into this next-day comparison.
+
+Dataset D's forecast rain is simulated because saved historical forecasts
+were unavailable. Treat the results as an experiment on that simulation, not
+as a guarantee of live forecast accuracy. `spike_day_recall` is a day-level
+measure, not the event-level catch score from the project evaluator.
