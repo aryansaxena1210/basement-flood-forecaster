@@ -76,7 +76,7 @@ Swap the station ID for Midway.
 
 **Good to know**
 - `PRCP` is rain in inches per day (we asked for `units=standard`).
-- 2018-01-01 to 2026-10-20: every day has a row. O'Hare has no blank rain values. Midway has 4 blank days. We use the average of the two, and when Midway is blank we use O'Hare alone.
+- 2018-01-01 to 2026-10-20: every day has a row. O'Hare has no blank rain values. Midway has 4 blank days. We use the larger of the two (a storm can hit one airport and miss the other). When one is blank we use the other.
 - This only gives daily totals. We are not using an hourly rain rate.
 - The most recent day or two may not be posted yet.
 
@@ -111,6 +111,14 @@ Each entry is a time block (`PT6H` = 6 hours, `P1D` = 1 day) and the **millimete
 - On the day we tested it was dry, so every value was 0. We haven't yet seen it with a real storm in it.
 - The NWS forecast starts from now, so it can't be used for training. It's only for the live tool.
 - `/gridpoints/LOT/66,77/forecast` gives text forecasts for people to read. We don't use it.
+
+## 4. Extra weather (temperature, wind, snow, thunderstorm, humidity)
+
+Same NOAA daily-summaries call as rain, with `dataTypes=TMAX,TMIN,AWND,SNOW,SNWD,WT03`. Humidity comes from the Iowa Environmental Mesonet, which archives the same O'Hare airport reports. NOAA's hourly dataset stops in Aug 2025.
+```
+https://mesonet.agron.iastate.edu/cgi-bin/request/asos.py?station=ORD&data=relh&year1=2019&month1=3&day1=1&year2=2026&month2=11&day2=16&tz=Etc/UTC&format=onlycomma&latlon=no&missing=M&trace=T&direct=no&report_type=3
+```
+Details, columns and scripts: [`extra_features.md`](extra_features.md).
 
 ## Where the downloaded files go
 
