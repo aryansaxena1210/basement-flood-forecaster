@@ -21,7 +21,26 @@ from sklearn.preprocessing import StandardScaler
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 PROCESSED = PROJECT_ROOT / "data" / "processed"
+EXTRA_PROCESSED = PROCESSED / "extra-features"
 FIRST_TEST_YEAR = 2020
+DAILY_WEATHER_FEATURES = [
+    "tmax_f",
+    "tmin_f",
+    "wind_mph",
+    "snow_in",
+    "snow_depth_in",
+    "thunderstorm",
+    "humidity_pct",
+]
+WINDOW_WEATHER_FEATURES = [
+    "tmax_f_max",
+    "tmin_f_min",
+    "wind_mph_avg",
+    "snow_in_sum",
+    "snow_depth_in_end",
+    "thunderstorm_any",
+    "humidity_pct_avg",
+]
 
 
 class SeasonalMedian:
@@ -67,15 +86,16 @@ def _read_csv(path: Path, required: set[str]) -> pd.DataFrame:
 
 
 def load_dataset_b() -> pd.DataFrame:
-    """Load daily rain lags and add calendar fields for the target date."""
+    """Load the enhanced daily lag table and add calendar fields."""
     frame = _read_csv(
-        PROCESSED / "dataset_b_daily_lags.csv",
+        EXTRA_PROCESSED / "dataset_b_daily_lags_with_extra_features.csv",
         {
             "date",
             "rainfall_today",
             "rainfall_1_day_ago",
             "rainfall_2_days_ago",
             "complaint_count",
+            *DAILY_WEATHER_FEATURES,
         },
     )
     frame["date"] = pd.to_datetime(frame["date"], errors="coerce")
@@ -91,11 +111,14 @@ def load_dataset_b() -> pd.DataFrame:
         "rainfall_1_day_ago",
         "rainfall_2_days_ago",
         "complaint_count",
+        *DAILY_WEATHER_FEATURES,
     ):
         frame[column] = pd.to_numeric(frame[column], errors="coerce")
     if frame["complaint_count"].isna().any() or frame["complaint_count"].lt(0).any():
         raise ValueError("Dataset B complaint_count must be present and nonnegative.")
-    if frame[["rainfall_today", "rainfall_1_day_ago", "rainfall_2_days_ago"]].lt(0).any().any():
+    if frame[
+        ["rainfall_today", "rainfall_1_day_ago", "rainfall_2_days_ago"]
+    ].lt(0).any().any():
         raise ValueError("Dataset B rainfall cannot be negative.")
     frame["month"] = frame["date"].dt.month
     frame["day_of_year"] = frame["date"].dt.strftime("%j").astype(int)
@@ -105,13 +128,23 @@ def load_dataset_b() -> pd.DataFrame:
 def load_window_dataset(path: Path, rain_column: str) -> pd.DataFrame:
     """Load a three-day window table and check its date and target columns."""
     frame = _read_csv(
-        path, {"start_date", "end_date", rain_column, "complaints_3days"}
+        path,
+        {
+            "start_date",
+            "end_date",
+            rain_column,
+            "complaints_3days",
+            *WINDOW_WEATHER_FEATURES,
+        },
     )
     frame["start_date"] = pd.to_datetime(frame["start_date"], errors="coerce")
     frame["end_date"] = pd.to_datetime(frame["end_date"], errors="coerce")
     if frame[["start_date", "end_date"]].isna().any().any():
         raise ValueError(f"{path.name} has an invalid window date.")
-    if frame["start_date"].duplicated().any() or not frame["start_date"].is_monotonic_increasing:
+    if (
+        frame["start_date"].duplicated().any()
+        or not frame["start_date"].is_monotonic_increasing
+    ):
         raise ValueError(f"{path.name} start dates must be unique and in ascending order.")
     if not (frame["end_date"] - frame["start_date"]).eq(pd.Timedelta(days=2)).all():
         raise ValueError(f"{path.name} must contain three-day windows.")
@@ -120,7 +153,10 @@ def load_window_dataset(path: Path, rain_column: str) -> pd.DataFrame:
     frame["complaints_3days"] = pd.to_numeric(
         frame["complaints_3days"], errors="coerce"
     )
-    if frame[[rain_column, "complaints_3days"]].isna().any().any():
+    for column in WINDOW_WEATHER_FEATURES:
+        frame[column] = pd.to_numeric(frame[column], errors="coerce")
+    model_columns = [rain_column, "complaints_3days", *WINDOW_WEATHER_FEATURES]
+    if frame[model_columns].isna().any().any():
         raise ValueError(f"{path.name} has blank or invalid model values.")
     if (frame[[rain_column, "complaints_3days"]] < 0).any().any():
         raise ValueError(f"{path.name} rain and complaint totals cannot be negative.")
@@ -200,7 +236,7 @@ def evaluate(
     return results
 
 
-def main() -> None:
+def run_comparisons() -> pd.DataFrame:
     daily = load_dataset_b()
     b_results = evaluate(
         daily,
@@ -220,11 +256,27 @@ def main() -> None:
                 "rainfall_1_day_ago",
                 "rainfall_2_days_ago",
             ],
+            "prior_rain_plus_today_weather_retrospective": [
+                "month",
+                "day_of_year",
+                "rainfall_1_day_ago",
+                "rainfall_2_days_ago",
+                *DAILY_WEATHER_FEATURES,
+            ],
+            "rain_and_today_weather_retrospective": [
+                "month",
+                "day_of_year",
+                "rainfall_today",
+                "rainfall_1_day_ago",
+                "rainfall_2_days_ago",
+                *DAILY_WEATHER_FEATURES,
+            ],
         },
     )
 
     c1 = load_window_dataset(
-        PROCESSED / "dataset_c1_windows.csv", "rainfall_1day_in"
+        EXTRA_PROCESSED / "dataset_c1_windows_with_extra_features.csv",
+        "rainfall_1day_in",
     )
     c1_results = evaluate(
         c1,
@@ -235,13 +287,20 @@ def main() -> None:
                 "month",
                 "day_of_year",
                 "rainfall_1day_in",
-            ]
+            ],
+            "start_rain_plus_window_weather_retrospective": [
+                "month",
+                "day_of_year",
+                "rainfall_1day_in",
+                *WINDOW_WEATHER_FEATURES,
+            ],
         },
         window_end_column="end_date",
     )
 
     c2 = load_window_dataset(
-        PROCESSED / "dataset_c2_windows.csv", "rainfall_3days_in"
+        EXTRA_PROCESSED / "dataset_c2_windows_with_extra_features.csv",
+        "rainfall_3days_in",
     )
     c2_results = evaluate(
         c2,
@@ -252,18 +311,34 @@ def main() -> None:
                 "month",
                 "day_of_year",
                 "rainfall_3days_in",
-            ]
+            ],
+            "rain_and_window_weather_association_only": [
+                "month",
+                "day_of_year",
+                "rainfall_3days_in",
+                *WINDOW_WEATHER_FEATURES,
+            ],
         },
         window_end_column="end_date",
     )
 
-    print("Scores use expanding year-based splits; 2019 is training-only.")
-    print("B prior_rain is more forecast-relevant; same-day rain is retrospective.")
-    print(
-        "C1/C2 scores are three-day totals; both use rain from their target "
-        "window and are not deployable forecasts."
+    results = pd.DataFrame(
+        [
+            {"dataset": "B", **row}
+            for row in b_results
+        ]
+        + [{"dataset": "C1", **row} for row in c1_results]
+        + [{"dataset": "C2", **row} for row in c2_results]
     )
-    print(pd.DataFrame(b_results + c1_results + c2_results).round(2).to_string(index=False))
+    return results
+
+
+def main() -> None:
+    results = run_comparisons()
+    print("Scores use expanding year-based splits; 2019 is training-only.")
+    print("B prior_rain is more forecast-relevant; same-day weather is retrospective.")
+    print("C1/C2 scores are three-day totals and use weather observed during their target windows.")
+    print(results.round(2).to_string(index=False))
 
 
 if __name__ == "__main__":

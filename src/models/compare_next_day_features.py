@@ -19,7 +19,12 @@ from sklearn.preprocessing import StandardScaler
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_INPUT = PROJECT_ROOT / "data" / "processed" / "dataset_d_next_day_forecast.csv"
+PROCESSED = PROJECT_ROOT / "data" / "processed"
+DEFAULT_INPUT = (
+    PROCESSED
+    / "extra-features"
+    / "dataset_d_next_day_forecast_with_extra_features.csv"
+)
 FEATURE_SETS = {
     "calendar": ["month", "day_of_year"],
     "forecast_rain": ["month", "day_of_year", "rain_tomorrow_forecast_in"],
@@ -35,6 +40,43 @@ FEATURE_SETS = {
         "rain_yesterday_in",
         "rain_tomorrow_forecast_in",
         "complaints_yesterday",
+    ],
+    "today_rain_retrospective": [
+        "month",
+        "day_of_year",
+        "rain_yesterday_in",
+        "rain_tomorrow_forecast_in",
+        "complaints_yesterday",
+        "rain_today_in",
+    ],
+    "today_weather_retrospective": [
+        "month",
+        "day_of_year",
+        "rain_yesterday_in",
+        "rain_tomorrow_forecast_in",
+        "complaints_yesterday",
+        "tmax_f",
+        "tmin_f",
+        "wind_mph",
+        "snow_in",
+        "snow_depth_in",
+        "thunderstorm",
+        "humidity_pct",
+    ],
+    "today_rain_and_weather_retrospective": [
+        "month",
+        "day_of_year",
+        "rain_yesterday_in",
+        "rain_tomorrow_forecast_in",
+        "complaints_yesterday",
+        "rain_today_in",
+        "tmax_f",
+        "tmin_f",
+        "wind_mph",
+        "snow_in",
+        "snow_depth_in",
+        "thunderstorm",
+        "humidity_pct",
     ],
 }
 TEST_START_YEAR = 2020
@@ -64,10 +106,18 @@ def load_dataset(path: Path) -> pd.DataFrame:
         "prediction_date",
         "target_date",
         "rain_yesterday_in",
+        "rain_today_in",
         "rain_tomorrow_forecast_in",
         "complaints_yesterday",
         "complaints_tomorrow",
         "is_spike_tomorrow",
+        "tmax_f",
+        "tmin_f",
+        "wind_mph",
+        "snow_in",
+        "snow_depth_in",
+        "thunderstorm",
+        "humidity_pct",
     }
     if not path.is_file():
         raise FileNotFoundError(f"Dataset D not found: {path}")
@@ -98,10 +148,18 @@ def load_dataset(path: Path) -> pd.DataFrame:
 
     numeric_columns = [
         "rain_yesterday_in",
+        "rain_today_in",
         "rain_tomorrow_forecast_in",
         "complaints_yesterday",
         "complaints_tomorrow",
         "is_spike_tomorrow",
+        "tmax_f",
+        "tmin_f",
+        "wind_mph",
+        "snow_in",
+        "snow_depth_in",
+        "thunderstorm",
+        "humidity_pct",
     ]
     for column in numeric_columns:
         data[column] = pd.to_numeric(data[column], errors="coerce")
@@ -109,7 +167,10 @@ def load_dataset(path: Path) -> pd.DataFrame:
         raise ValueError("Dataset D has blank or invalid values needed for this comparison.")
     if not np.isfinite(data[numeric_columns].to_numpy(dtype=float)).all():
         raise ValueError("Dataset D contains non-finite numeric values.")
-    if (data[["rain_yesterday_in", "rain_tomorrow_forecast_in"]] < 0).any().any():
+    if (
+        data[["rain_yesterday_in", "rain_today_in", "rain_tomorrow_forecast_in"]]
+        < 0
+    ).any().any():
         raise ValueError("Rainfall values cannot be negative.")
     if (data["complaints_yesterday"] < 0).any() or (data["complaints_tomorrow"] < 0).any():
         raise ValueError("Complaint counts cannot be negative.")
@@ -217,7 +278,8 @@ def main() -> None:
         "through "
         f"{data['target_date'].max().date()}"
     )
-    print("Scores use expanding year-based splits; rain forecasts in Dataset D are simulated.")
+    print("Scores use expanding year-based splits; Dataset D's forecast rain is simulated.")
+    print("Feature sets using today's observed weather are retrospective, not live forecasts.")
     print(results.round(2).to_string(index=False))
 
 

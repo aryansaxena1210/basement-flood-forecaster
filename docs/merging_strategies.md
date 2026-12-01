@@ -162,18 +162,20 @@ has one prediction date and the following day's complaint count as its target.
 Do not compare its scores directly with C1 or C2: those predict a three-day
 complaint total instead.
 
-Run the forecast-safe feature comparison from the project root:
+Run the next-day feature comparison from the project root:
 
 ```text
 python -m src.models.compare_next_day_features
 ```
 
-The script compares calendar-only inputs, forecast rain, recent observed rain,
-and those rain inputs plus the latest complete complaint count. It uses the
-same expanding year-by-year split for all models, with 2019 for training only
-and 2020 onward for testing. It does not use `rain_today_in` (the full day's
-rain is not yet known at prediction time), `rain_tomorrow_in` (actual future
-rain), or `is_spike_tomorrow` as a model input.
+The script compares calendar-only inputs, forecast rain, recent rain,
+complaints, and extra prediction-day weather. It uses the same expanding
+year-by-year split for all models, with 2019 for training only and 2020 onward
+for testing. `rain_today_in` and the extra weather columns are included only in
+feature sets marked retrospective: these are completed observations for the
+prediction day, not full-day values available when a live forecast is made.
+The script never uses `rain_tomorrow_in` (actual future rain) or
+`is_spike_tomorrow` as a model input.
 
 Dataset B's two-days-before-target rainfall corresponds to Dataset D's
 `rain_yesterday_in`; the other B rain values are not safe next-day inputs as
@@ -184,3 +186,13 @@ Dataset D's forecast rain is simulated because saved historical forecasts
 were unavailable. Treat the results as an experiment on that simulation, not
 as a guarantee of live forecast accuracy. `spike_day_recall` is a day-level
 measure, not the event-level catch score from the project evaluator.
+
+To generate one report with tables and MAE/RMSE graphs for datasets B, C1, C2,
+and D, run:
+
+```text
+python -m src.models.generate_dataset_comparison_report
+```
+
+The report is written to `reports/dataset_comparison.md`; its CSV and graphs
+are saved beside it and in `reports/figures/`.
