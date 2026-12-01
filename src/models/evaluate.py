@@ -84,11 +84,17 @@ class Result:
 
 
 def evaluate(make_model, complaint_lag=None, threshold=FLOOD_CUTOFF, test_years=None,
-             include_unsure=True, name=None, daily=None, events=None):
+             include_unsure=True, name=None, daily=None, events=None, features=None):
+    """features: optional ready-made input table indexed by target date (e.g. columns
+    from Dataset D). When given, it replaces make_features() and complaint_lag is
+    ignored. Targets, flood days and events still come from daily.csv."""
     daily = load_daily() if daily is None else daily
     events = load_events() if events is None else events
 
-    X = make_features(daily, complaint_lag)
+    if features is None:
+        X = make_features(daily, complaint_lag)
+    else:
+        X = features.reindex(daily.index)
     y = daily["complaint_count"].astype(float)
     usable = X.notna().all(axis=1)
     X, y = X[usable], y[usable]
@@ -176,7 +182,8 @@ def evaluate(make_model, complaint_lag=None, threshold=FLOOD_CUTOFF, test_years=
     per_year = per_year.astype({c: int for c in counts} | {c: float for c in per_year.columns if c not in counts})
 
     label = name or getattr(make_model, "__name__", str(make_model))
-    label += f" | lag={complaint_lag}" + ("" if include_unsure else " | yes-only")
+    label += (" | custom features" if features is not None else f" | lag={complaint_lag}")
+    label += "" if include_unsure else " | yes-only"
     return Result(label, t, per_year, ev_table, fa, threshold)
 
 
