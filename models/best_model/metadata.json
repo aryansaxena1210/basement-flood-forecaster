@@ -1,0 +1,95 @@
+{
+  "name": "LightGBM Poisson, rain + calendar + newest complete 311 count",
+  "library": "lightgbm 4.7.0",
+  "objective": "poisson",
+  "params": {
+    "max_depth": 3,
+    "n_estimators": 300,
+    "learning_rate": 0.05,
+    "min_child": 10
+  },
+  "trained_on": {
+    "daily_csv_first": "2019-03-01",
+    "daily_csv_last": "2026-10-20",
+    "rows": 2791
+  },
+  "output": "expected complaint count for the target day, clipped at 0",
+  "horizons": {
+    "1": {
+      "file": "model_h1.txt",
+      "target": "complaint_count on the target day",
+      "features": [
+        "rain_1d",
+        "rain_3d",
+        "rain_7d",
+        "rain_14d",
+        "month",
+        "day_of_year",
+        "complaints_lag2"
+      ],
+      "complaint_lag_days": 2,
+      "validation_2020_2024": {
+        "mae": 14.41,
+        "mae_normal": 5.69,
+        "mae_flood": 295.54,
+        "rmse": 81.74,
+        "caught": 5.0,
+        "onset": 5.0,
+        "big_onset": 2.0,
+        "small_onset": 3.0,
+        "floods": 15.0,
+        "false_alarms": 1.0
+      },
+      "holdout_2025_2026": {
+        "mae": 30.3,
+        "mae_normal": 9.05,
+        "mae_flood": 420.32,
+        "rmse": 177.4,
+        "caught": 6.0,
+        "onset": 6.0,
+        "big_onset": 2.0,
+        "small_onset": 4.0,
+        "floods": 13.0,
+        "false_alarms": 5.0
+      }
+    },
+    "2": {
+      "file": "model_h2.txt",
+      "target": "complaint_count on the target day",
+      "features": [
+        "rain_1d",
+        "rain_3d",
+        "rain_7d",
+        "rain_14d",
+        "month",
+        "day_of_year",
+        "complaints_lag3"
+      ],
+      "complaint_lag_days": 3,
+      "validation_2020_2024": {
+        "mae": 14.5,
+        "mae_normal": 5.61,
+        "mae_flood": 300.97,
+        "rmse": 83.1,
+        "caught": 3.0,
+        "onset": 3.0,
+        "big_onset": 2.0,
+        "small_onset": 1.0,
+        "floods": 15.0,
+        "false_alarms": 1.0
+      },
+      "holdout_2025_2026": {
+        "mae": 32.22,
+        "mae_normal": 10.38,
+        "mae_flood": 432.9,
+        "rmse": 181.01,
+        "caught": 6.0,
+        "onset": 6.0,
+        "big_onset": 2.0,
+        "small_onset": 4.0,
+        "floods": 13.0,
+        "false_alarms": 6.0
+      }
+    }
+  }
+}
