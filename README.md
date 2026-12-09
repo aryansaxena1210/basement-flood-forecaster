@@ -24,5 +24,5 @@ pip install -r requirements.txt
 ## Data sources
 Where the training and forecast data comes from, with working example calls: `docs/data_sources.md`.
 
-## Run the API
-From the repo root: `uvicorn api.main:app --reload`, then open http://127.0.0.1:8000/docs. Details and tests: `api/README.md`. Response shapes: `docs/api_contract.md`.
+## Run the API and dashboard
+From the repo root: `uvicorn api.main:app --reload`, then open http://127.0.0.1:8000 for the dashboard or http://127.0.0.1:8000/docs for the API. Details and tests: `api/README.md`. Response shapes: `docs/api_contract.md`. How forecasts turn into crews and dollars: `docs/business_model.md`.

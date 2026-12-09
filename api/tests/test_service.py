@@ -1,147 +1,214 @@
 """Logic tests. They need only pydantic, not FastAPI. Run from the repo root: python -m pytest api/tests"""
 import datetime as dt
+import json
+from types import SimpleNamespace
 
+import numpy as np
 import pytest
-from pydantic import ValidationError
 
 from api import settings
-from api.data import load_daily
-from api.predictor import StubPredictor, rain_features
-from api.schemas import WhatIfRequest
-from api.service import ForecastService, build_service, risk_level
+from api.business import plan_day
+from api.data import StaleDataError, load_data, load_flood_events
+from api.predictor import StubPredictor, load_predictor
+from api.schemas import BusinessAssumptions, WhatIfRequest
+from api.service import ForecastService, ReplayRangeError, build_service, refresh_data
 
-NOW = dt.datetime(2026, 11, 2, 11, 0, tzinfo=dt.timezone(dt.timedelta(hours=-6)))
-TOMORROW = dt.date(2026, 11, 3)
+CST = dt.timezone(dt.timedelta(hours=-6))
+
+
+class FakeModel:
+
+    name = "fake"
+    is_model = True
+    note = None
+
+    def __init__(self):
+        self.last = None
+
+    def predict(self, features, horizon=1):
+        self.last = dict(features)
+        return 5 + 100 * features["rain_1d"] + 0.5 * (features.get(f"complaints_lag{horizon + 1}") or 0)
+
+    def predict_frame(self, X, horizon=1):
+        return np.array([self.predict(r, horizon) for r in X.to_dict("records")])
 
 
 @pytest.fixture(scope="module")
-def table():
-    return load_daily()  # the same file the API would use: daily.csv if present, else the sample
+def data():
+    return load_data()
 
 
-@pytest.fixture
-def service(table):
-    return ForecastService(table, StubPredictor(table), clock=lambda: NOW)
+def noon(day):
+    return dt.datetime.combine(day, dt.time(12), tzinfo=CST)
 
 
-def all_items(service):
-    items = list(service.forecast().horizon)
-    for rain in (0, 0.3, 1.5, 2.5, 4.68):
-        items.append(service.what_if(WhatIfRequest(prcp_in=rain, date=dt.date(2025, 7, 15))))
-    return items
+def stale_now(data):
+    return noon(data.last_date + dt.timedelta(days=30))
 
 
-def test_daily_table_follows_the_data_contract(table):
-    assert table.dates == sorted(table.dates)
-    assert all((b - a).days == 1 for a, b in zip(table.dates, table.dates[1:])), "gap in the daily table"
-    assert set(table.baseline_by_month) == set(range(1, 13))
-    assert all(v >= 0 for v in table.complaints.values())
+def service(data, now=None, forecast_source=lambda issue: {}, predictor=None):
+    now = now or stale_now(data)
+    return ForecastService(
+        data, predictor or FakeModel(), events=load_flood_events(), forecast_source=forecast_source, clock=lambda: now
+    )
 
 
-def test_rain_windows_end_on_and_include_the_day():
-    day = dt.date(2023, 7, 2)
-    rain = {day: 4.0, day - dt.timedelta(days=1): 1.0, day - dt.timedelta(days=5): 2.0, day - dt.timedelta(days=20): 9.0}
-    f = rain_features(day, rain)
-    assert (f["rain_1d"], f["rain_3d"], f["rain_7d"], f["rain_14d"]) == (4.0, 5.0, 7.0, 7.0)
-    assert (f["month"], f["day_of_year"]) == (7, 183)
+def needs_real_data(data):
+    if data.is_sample:
+        pytest.skip("needs the real data/processed/daily.csv")
 
 
-def test_forecast_is_tomorrow_and_the_day_after(service):
-    out = service.forecast()
-    assert [h.date for h in out.horizon] == [TOMORROW, TOMORROW + dt.timedelta(days=1)]
-    assert len(out.horizon) == settings.HORIZON_DAYS
-    assert out.assumptions.revenue_per_call_usd == settings.REVENUE_PER_CALL_USD
-    assert out.assumptions.overtime_cost_per_call_usd == settings.OVERTIME_COST_PER_CALL_USD
-    assert out.model.startswith("stub")
+def test_replay_uses_recorded_rain_and_shows_what_happened(data):
+    needs_real_data(data)
+    f = service(data).forecast(as_of=dt.date(2023, 7, 1))
+    assert (f.mode, f.rain_source, f.issue_date, f.data_through) == (
+        "replay", "recorded", dt.date(2023, 7, 1), dt.date(2023, 6, 30))
+    assert [h.date for h in f.horizon] == [dt.date(2023, 7, 2), dt.date(2023, 7, 3)]
+    assert [h.horizon for h in f.horizon] == [1, 2]
+    assert f.horizon[0].prcp_in == 4.68
+    assert [h.actual_calls for h in f.horizon] == [1337, 1353]
+    assert f.assumed_dry_days == []
 
 
-def test_extra_calls_and_dollars_follow_the_contract(service):
-    for h in all_items(service):
-        assert h.predicted_calls >= 0
-        assert h.extra_calls == round(max(0.0, h.predicted_calls - h.baseline_calls), 1)
-        assert h.revenue_if_staffed_usd == round(h.extra_calls * settings.REVENUE_PER_CALL_USD, 2)
-        assert h.overtime_cost_if_unstaffed_usd == round(h.extra_calls * settings.OVERTIME_COST_PER_CALL_USD, 2)
-        assert h.risk_level == risk_level(h.predicted_calls)
-        assert h.spike_probability is None
+def test_replay_dates_must_be_in_range(data):
+    s = service(data)
+    with pytest.raises(ReplayRangeError):
+        s.forecast(as_of=data.first_date)
+    with pytest.raises(ReplayRangeError):
+        s.forecast(as_of=data.last_date + dt.timedelta(days=5))
 
 
-def test_risk_level_cutoffs():
-    assert risk_level(0) == "low"
-    assert risk_level(settings.MEDIUM_RISK_CALLS - 0.1) == "low"
-    assert risk_level(settings.MEDIUM_RISK_CALLS) == "medium"
-    assert risk_level(settings.HIGH_RISK_CALLS) == "high"
+def test_live_refuses_stale_data(data):
+    with pytest.raises(StaleDataError):
+        service(data).forecast()
 
 
-def test_what_if_with_no_rain_is_a_normal_day(service, table):
-    day = dt.date(2025, 7, 15)
-    h = service.what_if(WhatIfRequest(prcp_in=0, date=day))
-    assert h.predicted_calls == round(table.baseline(day), 1)
-    assert h.extra_calls == 0 and h.risk_level == "low"
+def test_live_uses_the_rain_forecast(data):
+    issue = data.last_date + dt.timedelta(days=1)
+    rain = {issue: 0.1, issue + dt.timedelta(days=1): 1.8}
+    f = service(data, now=noon(issue), forecast_source=lambda i: rain).forecast()
+    assert (f.mode, f.rain_source, f.data_through) == ("live", "nws", data.last_date)
+    assert [h.prcp_in for h in f.horizon] == [1.8, None]
+    assert f.assumed_dry_days == [issue + dt.timedelta(days=2)]
+    assert all(h.actual_calls is None for h in f.horizon)
 
 
-def test_more_rain_never_means_fewer_calls(service):
-    calls = [
-        service.what_if(WhatIfRequest(prcp_in=r, date=dt.date(2025, 7, 15))).predicted_calls
-        for r in (0, 0.3, 0.6, 1.5, 2.5, 4.68, 8)
-    ]
-    assert calls == sorted(calls)
-    assert calls[-1] > calls[0]
-
-
-def test_what_if_defaults_to_tomorrow_and_echoes_the_rain(service):
-    h = service.what_if(WhatIfRequest(prcp_in=1.2))
-    assert h.date == TOMORROW and h.prcp_in == 1.2
-
-
-def test_what_if_rejects_impossible_rain():
-    with pytest.raises(ValidationError):
-        WhatIfRequest(prcp_in=-1)
-    with pytest.raises(ValidationError):
-        WhatIfRequest(prcp_in=50)
-
-
-def test_forecast_uses_the_rain_forecast_when_there_is_one(table):
-    dry = ForecastService(table, StubPredictor(table), clock=lambda: NOW).forecast()
-    wet = ForecastService(
-        table, StubPredictor(table), forecast_source=lambda days: {d: 5.0 for d in days}, clock=lambda: NOW
-    ).forecast()
-    assert [h.prcp_in for h in wet.horizon] == [5.0, 5.0]
-    assert wet.horizon[0].predicted_calls > dry.horizon[0].predicted_calls
-
-
-def test_forecast_survives_a_broken_weather_feed(table):
-    def broken(days):
+def test_live_survives_a_broken_weather_feed(data):
+    def broken(issue):
         raise TimeoutError("api.weather.gov did not answer")
 
-    out = ForecastService(table, StubPredictor(table), forecast_source=broken, clock=lambda: NOW).forecast()
-    assert len(out.horizon) == settings.HORIZON_DAYS
+    issue = data.last_date + dt.timedelta(days=1)
+    f = service(data, now=noon(issue), forecast_source=broken).forecast()
+    assert f.rain_source == "nws_failed" and len(f.horizon) == settings.HORIZON_DAYS
 
 
-def test_history_counts_back_from_the_newest_day(service, table):
-    rows = service.history(30)
-    assert len(rows) == 30
-    assert rows[-1].date == table.last_date
+def test_live_fills_a_short_gap_from_the_raw_downloads(data, tmp_path, monkeypatch):
+    last = data.last_date
+    issue = last + dt.timedelta(days=4)
+    days = [last + dt.timedelta(days=k) for k in range(1, 5)]
+    raw311 = tmp_path / "counts.json"
+    raw311.write_text(json.dumps([{"day": d.isoformat() + "T00:00:00.000", "n": "7"} for d in days]))
+    noaa = tmp_path / "ohare.csv"
+    noaa.write_text(f'"STATION","DATE","PRCP"\n"X","{days[0]}","0.30"\n')
+    monkeypatch.setattr(settings, "RAW_311_JSON", raw311)
+    monkeypatch.setattr(settings, "RAW_NOAA_FILES", [noaa])
+
+    model = FakeModel()
+    f = service(data, now=noon(issue), predictor=model).forecast()
+    assert f.data_through == issue - dt.timedelta(days=1)
+    assert days[1] in f.assumed_dry_days and days[2] in f.assumed_dry_days and days[0] not in f.assumed_dry_days
+    assert model.last["complaints_lag3"] == 7
+
+
+def test_business_numbers_come_from_plan_day(data):
+    a = BusinessAssumptions(share_of_complaints=0.1)
+    f = service(data).forecast(as_of=data.last_date - dt.timedelta(days=30), assumptions=a)
+    assert f.assumptions.share_of_complaints == 0.1
+    for h in f.horizon:
+        assert h.business == plan_day(h.predicted_calls, h.baseline_calls, a)
+        assert h.extra_calls == round(max(0.0, h.predicted_calls - h.baseline_calls), 1)
+
+
+def test_what_if_builds_rain_windows_like_training(data):
+    model = FakeModel()
+    service(data, predictor=model).what_if(WhatIfRequest(prcp_in=2.0, prior_7d_prcp_in=0.7))
+    f = model.last
+    assert (f["rain_1d"], f["rain_3d"], f["rain_7d"], f["rain_14d"]) == pytest.approx((2.0, 2.2, 2.6, 2.7))
+
+
+def test_what_if_on_a_past_date_uses_the_real_count_from_two_days_before(data):
+    needs_real_data(data)
+    w = service(data).what_if(WhatIfRequest(prcp_in=4.68, date=dt.date(2023, 7, 2)))
+    assert w.complaints_input_date == dt.date(2023, 6, 30)
+    assert w.complaints_input == data.count_on(dt.date(2023, 6, 30))
+    assert w.actual_calls == 1337
+
+
+def test_what_if_for_tomorrow_uses_the_newest_count(data):
+    w = service(data).what_if(WhatIfRequest(prcp_in=0.5))
+    assert w.date == data.last_date + dt.timedelta(days=31)
+    assert w.complaints_input_date == data.last_date
+    assert w.prcp_in == 0.5
+
+
+def test_more_rain_means_more_calls_with_the_loaded_model(data):
+    s = service(data, predictor=load_predictor(data))
+    dry = s.what_if(WhatIfRequest(prcp_in=0, date=dt.date(2025, 7, 15))).predicted_calls
+    wet = s.what_if(WhatIfRequest(prcp_in=4.0, date=dt.date(2025, 7, 15))).predicted_calls
+    assert wet > dry
+
+
+def test_history(data):
+    s = service(data)
+    rows = s.history(30)
+    assert len(rows) == 30 and rows[-1].date == data.last_date
     assert all((b.date - a.date).days == 1 for a, b in zip(rows, rows[1:]))
-    assert all(r.actual_calls == table.complaints[r.date] for r in rows)
-    assert len(service.history(10**6)) == len(table.dates)
-    assert len(service.history(0)) == 1
+    assert all(r.actual_calls == data.count_on(r.date) and r.predicted_calls >= 0 for r in rows)
+    end = data.last_date - dt.timedelta(days=100)
+    assert s.history(7, end=end)[-1].date == end
 
 
-def test_health(service, table):
-    h = service.health()
-    assert h.status == "ok" and h.model_loaded is False
-    assert h.data_last_date == table.last_date
-    assert h.data_is_sample == table.is_sample
-    assert h.data_file.endswith(".csv")
+def test_events_match_the_label_file(data):
+    events = service(data).flood_events()
+    assert len(events) == len(load_flood_events())
+    assert all(e.confirmed in (None, "yes", "unsure", "no") for e in events)
+
+
+def test_health(data):
+    h = service(data).health()
+    assert h.status == "ok" and h.live_ready is False and "Refresh" in h.live_note
+    assert h.data_last_date == data.last_date and h.data_is_sample == data.is_sample
+    assert h.rain_forecast_available is True
+
+
+def test_placeholder_when_the_model_cannot_load(data, tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "MODEL_DIR", tmp_path)
+    p = load_predictor(data)
+    assert isinstance(p, StubPredictor) and p.is_model is False and "Best model not loaded" in p.note
+
+
+def test_real_model_replays_july_2023_as_high_risk(data):
+    pytest.importorskip("lightgbm")
+    needs_real_data(data)
+    p = load_predictor(data)
+    assert p.is_model, p.note
+    # 2023-07-02: 4.68 in of rain, 1,337 complaints (docs/data_contract.md)
+    f = service(data, predictor=p).forecast(as_of=dt.date(2023, 7, 1))
+    assert f.horizon[0].risk_level == "high"
+
+
+def test_refresh_stops_at_the_first_failure():
+    calls = []
+
+    def runner(cmd, **kwargs):
+        calls.append(cmd[-1])
+        return SimpleNamespace(returncode=0 if len(calls) == 1 else 1, stdout="line\n", stderr="boom\n")
+
+    steps = refresh_data(runner=runner)
+    assert [s.ok for s in steps] == [True, False]
+    assert calls == settings.REFRESH_SCRIPTS[:2]
+    assert (settings.REPO_ROOT / "data" / "raw" / "311").is_dir()
 
 
 def test_build_service_loads():
     assert build_service().health().status == "ok"
-
-
-def test_july_2023_flood_replay_is_high_risk(service, table):
-    if table.is_sample:
-        pytest.skip("needs the real data/processed/daily.csv")
-    # 2023-07-02: 4.68 in of rain, 1,337 complaints (docs/data_contract.md)
-    h = service.what_if(WhatIfRequest(prcp_in=4.68, prior_7d_prcp_in=0.5, date=dt.date(2023, 7, 2)))
-    assert h.risk_level == "high"

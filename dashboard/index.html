@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Basement Flood Forecaster - Crew Planning</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body { font-family: Arial, Helvetica, sans-serif; font-size: 14px; margin: 0; background: #f2f2f2; color: #222; }
+  header { background: #2b4a6b; color: white; padding: 12px 20px; }
+  header h1 { margin: 0; font-size: 20px; }
+  header span { font-size: 12px; color: #cdd8e3; }
+  main { max-width: 1000px; margin: 0 auto; padding: 10px 16px 40px; }
+  section { background: white; border: 1px solid #ccc; padding: 12px 16px; margin-top: 14px; }
+  h2 { font-size: 16px; margin: 0 0 10px; }
+  #status { font-size: 12px; color: #555; margin-top: 8px; }
+  #meta { margin-bottom: 8px; }
+  table.list td:first-child { white-space: nowrap; }
+  .warn { background: #fff4d6; border: 1px solid #e0b84c; padding: 8px 12px; margin-top: 10px; }
+  .err { background: #fde2e2; border: 1px solid #d77; padding: 8px 12px; margin-top: 10px; }
+  .controls { margin-bottom: 10px; line-height: 2; }
+  .controls a { margin-right: 8px; }
+  .cards { display: flex; gap: 14px; flex-wrap: wrap; }
+  .card { flex: 1; min-width: 280px; border: 1px solid #bbb; padding: 10px 14px; }
+  .card h3 { margin: 0 0 6px; font-size: 15px; }
+  .big { font-size: 26px; font-weight: bold; }
+  .risk { padding: 2px 8px; font-size: 12px; font-weight: bold; margin-left: 6px; }
+  .risk.low { background: #d9f0d3; color: #255d1a; }
+  .risk.medium { background: #ffe3b3; color: #8a4b00; }
+  .risk.high { background: #f7c6c6; color: #8b1a1a; }
+  .card table td { padding: 2px 8px 2px 0; vertical-align: top; }
+  .small { font-size: 12px; color: #666; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px 16px; }
+  .grid label { display: block; font-size: 12px; color: #444; }
+  .grid input { width: 120px; }
+  table.list { border-collapse: collapse; width: 100%; font-size: 13px; }
+  table.list th, table.list td { border-bottom: 1px solid #ddd; text-align: left; padding: 4px 6px; vertical-align: top; }
+  table.list th { background: #eee; }
+  #chart { width: 100%; height: 260px; border: 1px solid #ddd; background: #fcfcfc; }
+  .legend span { margin-right: 14px; font-size: 12px; }
+  footer { font-size: 12px; color: #666; margin-top: 16px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Basement Flood Forecaster</h1>
+  <span>Crew planning for a Chicago basement cleanup company &middot; 311 complaints + NOAA/NWS rain</span>
+</header>
+
+<main>
+  <div id="status">Loading...</div>
+  <div id="banner" class="warn" hidden></div>
+  <div id="error" class="err" hidden></div>
+
+  <section>
+    <h2>Next two days</h2>
+    <div class="controls">
+      <label><input type="radio" name="mode" value="live" checked> Live (today)</label>
+      &nbsp;
+      <label><input type="radio" name="mode" value="replay"> Replay a past date:</label>
+      <input type="date" id="asof">
+      <button id="go">Update</button>
+      &nbsp;|&nbsp;
+      <button id="refresh" title="Download new 311 + NOAA data and rebuild daily.csv">Refresh data</button>
+      <span id="refreshMsg" class="small"></span>
+      <br>
+      <span class="small">Past storms:</span>
+      <a href="#" data-date="2023-07-01">Jul 2, 2023</a>
+      <a href="#" data-date="2025-07-25">Jul 26, 2025</a>
+      <a href="#" data-date="2026-07-26">Jul 27, 2026</a>
+      <a href="#" data-date="2020-05-16">May 17, 2020</a>
+    </div>
+    <div id="meta" class="small"></div>
+    <div id="cards" class="cards"></div>
+  </section>
+
+  <section>
+    <h2>Try a storm (what-if)</h2>
+    <div class="controls">
+      Date <input type="date" id="wiDate">
+      &nbsp; Rain that day <input type="number" id="wiRain" value="2.5" step="0.1" min="0" max="20" style="width:60px"> in
+      &nbsp; Rain over the 7 days before <input type="number" id="wiPrior" value="0.5" step="0.1" min="0" max="40" style="width:60px"> in
+      <button id="wiGo">Run</button>
+    </div>
+    <div id="wiOut"></div>
+  </section>
+
+  <section>
+    <h2>Complaints per day</h2>
+    <div class="controls">
+      Show
+      <select id="histDays">
+        <option value="30">30 days</option>
+        <option value="90" selected>90 days</option>
+        <option value="365">1 year</option>
+        <option value="730">2 years</option>
+      </select>
+      <label><input type="checkbox" id="logScale"> log scale</label>
+      <span id="histRange" class="small"></span>
+    </div>
+    <svg id="chart" viewBox="0 0 900 260" preserveAspectRatio="none"></svg>
+    <div class="legend">
+      <span style="color:#222">&#9632; actual</span>
+      <span style="color:#2b6cb0">&#9632; model (tomorrow forecast, in-sample)</span>
+      <span style="color:#e8a0a0">&#9632; flood days</span>
+    </div>
+  </section>
+
+  <section>
+    <h2>Past floods</h2>
+    <table class="list" id="events"></table>
+    <a href="#" id="moreEvents" class="small">show all</a>
+  </section>
+
+  <section>
+    <h2>Business assumptions</h2>
+    <div class="small" style="margin-bottom:8px">
+      Change these and press Apply. Defaults and where they came from: <code>docs/business_model.md</code>.
+    </div>
+    <div class="grid" id="assume"></div>
+    <p>One extra crew for one storm day costs <b id="crewCost">-</b> (crew size x hours x wage x overtime).</p>
+    <button id="applyA">Apply</button> <button id="resetA">Reset to defaults</button>
+  </section>
+
+  <footer>
+    Predicted complaints are citywide 311 "Water in Basement" requests. "Our jobs" is our share of them.
+    The model sees most big floods coming but badly undercounts how big they get, so on red days treat
+    the crew number as a minimum. Replays use the saved model, which was trained on those same days,
+    so they look better than a live forecast will.
+  </footer>
+</main>
+
+<script>
+const FIELDS = [
+  ["share_of_complaints", "Jobs we get per 311 complaint", 0.01],
+  ["revenue_per_job_usd", "Revenue per job ($)", 100],
+  ["jobs_per_crew_per_day", "Jobs one crew can do per day", 0.5],
+  ["crew_size", "Technicians per crew", 1],
+  ["shift_hours", "Shift length (hours)", 1],
+  ["hourly_wage_usd", "Hourly wage ($)", 1],
+  ["overtime_multiplier", "Overtime multiplier", 0.1],
+  ["max_extra_crews", "Max extra crews we can call in", 1],
+];
+let defaults = null;
+let allEvents = [];
+let showAllEvents = false;
+let lastForecast = null;
+
+const $ = (id) => document.getElementById(id);
+const money = (v) => "$" + Math.round(v).toLocaleString();
+const num = (v) => (v == null ? "-" : Number(v).toLocaleString());
+const fmtDate = (s) => new Date(s + "T12:00:00").toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
+
+async function api(path, options) {
+  const res = await fetch(path, options);
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const d = body.detail;
+    const msg = (d && d.message) || (Array.isArray(d) ? d.map((e) => e.msg).join("; ") : JSON.stringify(d));
+    const err = new Error(msg || res.statusText);
+    err.status = res.status;
+    throw err;
+  }
+  return body;
+}
+
+function showError(msg) {
+  $("error").hidden = !msg;
+  $("error").textContent = msg || "";
+}
+
+function assumptionsQuery() {
+  const p = new URLSearchParams();
+  for (const [key] of FIELDS) {
+    const el = $("a_" + key);
+    if (el && el.value !== "") p.set(key, el.value);
+  }
+  return p;
+}
+
+function assumptionsBody() {
+  if (!$("a_share_of_complaints")) return null;
+  const out = {};
+  for (const [key] of FIELDS) out[key] = Number($("a_" + key).value);
+  return out;
+}
+
+function fillAssumptions(a) {
+  $("assume").innerHTML = FIELDS.map(([key, label, step]) =>
+    `<div><label for="a_${key}">${label}</label><input type="number" id="a_${key}" step="${step}" min="0" value="${a[key]}"></div>`
+  ).join("");
+  $("crewCost").textContent = money(a.crew_day_cost_usd);
+}
+
+function dayCard(d, title) {
+  const b = d.business;
+  const actual = d.actual_calls != null ? ` &middot; <b>actual: ${num(d.actual_calls)}</b>` : "";
+  const rain = d.prcp_in == null ? "unknown (counted as 0)" : d.prcp_in + " in";
+  let plan;
+  if (b.extra_crews === 0) {
+    plan = `<tr><td colspan="2"><b>No extra crews needed.</b> Regular schedule covers it.</td></tr>`;
+  } else {
+    plan = `
+      <tr><td><b>Call in</b></td><td><b>${b.extra_crews} extra crew${b.extra_crews > 1 ? "s" : ""}</b> (cost ${money(b.crew_cost_usd)})</td></tr>
+      <tr><td>If we staff up</td><td style="color:#1d6b1d"><b>+${money(b.net_if_staffed_usd)}</b> net
+        <span class="small">(${money(b.revenue_if_staffed_usd)} revenue - ${money(b.crew_cost_usd)} crews)</span></td></tr>
+      <tr><td>If we don't</td><td style="color:#a01c1c">~${money(b.revenue_lost_if_not_staffed_usd)} in jobs go to competitors</td></tr>`;
+    if (b.jobs_over_capacity >= 0.5) {
+      plan += `<tr><td colspan="2" class="small">${b.jobs_over_capacity} jobs more than our max crews can take.</td></tr>`;
+    }
+  }
+  return `<div class="card">
+    <h3>${title} &middot; ${fmtDate(d.date)}</h3>
+    <div><span class="big">${num(Math.round(d.predicted_calls))}</span> complaints expected
+      <span class="risk ${d.risk_level}">${d.risk_level.toUpperCase()}</span></div>
+    <div class="small">normal day: ${num(d.baseline_calls)} &middot; rain: ${rain}${actual}</div>
+    <hr>
+    <table>
+      <tr><td>Our jobs</td><td>~${b.expected_jobs} expected (${b.extra_jobs} above normal)</td></tr>
+      ${plan}
+    </table>
+  </div>`;
+}
+
+async function loadHealth() {
+  const h = await api("/health");
+  const parts = [
+    "Model: " + (h.model_loaded ? h.model : "PLACEHOLDER (" + (h.model_note || "real model not loaded") + ")"),
+    "Data: " + h.data_file + " (" + h.data_first_date + " to " + h.data_last_date + ")" + (h.data_is_sample ? " - FAKE SAMPLE DATA" : ""),
+    "Rain forecast: " + (h.rain_forecast_available ? "NWS" : "not available"),
+  ];
+  $("status").textContent = parts.join("  |  ");
+  return h;
+}
+
+async function loadForecast() {
+  showError("");
+  const replay = document.querySelector("input[name=mode]:checked").value === "replay";
+  const p = assumptionsQuery();
+  if (replay) {
+    if (!$("asof").value) { showError("Pick a date to replay."); return; }
+    p.set("as_of", $("asof").value);
+  }
+  try {
+    const f = await api("/forecast?" + p.toString());
+    lastForecast = f;
+    if (f.mode === "live") $("banner").hidden = true;
+    if (!defaults) defaults = f.assumptions;
+    fillAssumptions(f.assumptions);
+    const rainText = { nws: "NWS forecast", recorded: "rain that actually fell", none: "no forecast amounts", nws_failed: "NWS forecast FAILED" }[f.rain_source];
+    let meta = `${f.mode === "live" ? "Live forecast" : "Replay"} made on ${fmtDate(f.issue_date)} &middot; 311 data through ${f.data_through} &middot; rain: ${rainText}`;
+    if (f.assumed_dry_days.length) meta += ` &middot; rain unknown (counted as 0): ${f.assumed_dry_days.join(", ")}`;
+    $("meta").innerHTML = meta;
+    $("cards").innerHTML = f.horizon.map((d, i) => dayCard(d, i === 0 ? "Tomorrow" : "Day after")).join("");
+    const last = f.horizon[f.horizon.length - 1].date;
+    await loadHistory(f.mode === "replay" ? last : null);
+  } catch (e) {
+    if (e.status === 409) {
+      $("banner").hidden = false;
+      $("banner").innerHTML = `<b>Live forecast not available:</b> ${e.message} ` +
+        `Press <b>Refresh data</b> (needs internet, about a minute) or replay a past storm below. Showing the newest replay for now.`;
+      const h = await loadHealth();
+      const d = new Date(h.data_last_date + "T12:00:00");
+      d.setDate(d.getDate() - 1);
+      $("asof").value = d.toISOString().slice(0, 10);
+      document.querySelector("input[value=replay]").checked = true;
+      return loadForecast();
+    }
+    showError("Forecast failed: " + e.message);
+  }
+}
+
+async function loadHistory(end) {
+  const p = new URLSearchParams({ days: $("histDays").value });
+  if (end) p.set("end", end);
+  const rows = await api("/history?" + p.toString());
+  drawChart(rows);
+  if (rows.length) $("histRange").textContent = `${rows[0].date} to ${rows[rows.length - 1].date}`;
+}
+
+function drawChart(rows) {
+  const svg = $("chart");
+  const W = 900, H = 260, L = 45, R = 10, T = 10, B = 25;
+  const log = $("logScale").checked;
+  const tf = (v) => (log ? Math.log10(1 + v) : v);
+  const maxV = Math.max(10, ...rows.map((r) => Math.max(r.actual_calls, r.predicted_calls || 0)));
+  const x = (i) => L + (i / Math.max(1, rows.length - 1)) * (W - L - R);
+  const y = (v) => T + (1 - tf(v) / tf(maxV)) * (H - T - B);
+  let out = "";
+  const step = (W - L - R) / Math.max(1, rows.length - 1);
+  rows.forEach((r, i) => {
+    if (r.is_spike) out += `<rect x="${x(i) - step / 2}" y="${T}" width="${step}" height="${H - T - B}" fill="#f6d5d5"></rect>`;
+  });
+  const ticks = log ? [0, 10, 100, 1000, 3000].filter((t) => t <= maxV) : [0, maxV / 4, maxV / 2, (3 * maxV) / 4, maxV].map(Math.round);
+  ticks.forEach((t) => {
+    out += `<line x1="${L}" x2="${W - R}" y1="${y(t)}" y2="${y(t)}" stroke="#e5e5e5"></line>`;
+    out += `<text x="${L - 5}" y="${y(t) + 4}" font-size="11" text-anchor="end" fill="#666">${t}</text>`;
+  });
+  const line = (key, color, width) =>
+    `<polyline fill="none" stroke="${color}" stroke-width="${width}" points="${rows
+      .map((r, i) => (r[key] == null ? null : `${x(i).toFixed(1)},${y(r[key]).toFixed(1)}`))
+      .filter(Boolean).join(" ")}"></polyline>`;
+  out += line("actual_calls", "#222", 1.5) + line("predicted_calls", "#2b6cb0", 1.5);
+  [0, Math.floor(rows.length / 2), rows.length - 1].forEach((i) => {
+    if (rows[i]) out += `<text x="${x(i)}" y="${H - 6}" font-size="11" text-anchor="${i === 0 ? "start" : i === rows.length - 1 ? "end" : "middle"}" fill="#666">${rows[i].date}</text>`;
+  });
+  rows.forEach((r, i) => {
+    out += `<rect x="${x(i) - step / 2}" y="${T}" width="${step}" height="${H - T - B}" fill="transparent"><title>${r.date}: actual ${r.actual_calls}, model ${r.predicted_calls}, rain ${r.prcp_in ?? "?"} in</title></rect>`;
+  });
+  svg.innerHTML = out;
+}
+
+async function loadEvents() {
+  allEvents = (await api("/events")).slice().reverse();
+  drawEvents();
+}
+
+function drawEvents() {
+  const rows = showAllEvents ? allEvents : allEvents.slice(0, 8);
+  $("events").innerHTML = "<tr><th>Peak day</th><th>Peak</th><th>Total</th><th>Size</th><th>Reviewed</th><th>Notes</th><th></th></tr>" +
+    rows.map((e) => {
+      const note = (e.notes || "").replace(/https?:\/\/\S+/g, (u) => `<a href="${u}" target="_blank">source</a>`);
+      const before = new Date(e.start_date + "T12:00:00");
+      before.setDate(before.getDate() - 1);
+      return `<tr><td>${e.peak_date}</td><td>${num(e.peak_count)}</td><td>${num(e.total_complaints)}</td>
+        <td>${e.big ? "big" : "small"}</td><td>${e.confirmed || "-"}</td><td class="small">${note}</td>
+        <td><a href="#" data-date="${before.toISOString().slice(0, 10)}">replay</a></td></tr>`;
+    }).join("");
+  $("moreEvents").textContent = showAllEvents ? "show fewer" : `show all ${allEvents.length}`;
+}
+
+async function runWhatIf() {
+  showError("");
+  const body = { prcp_in: Number($("wiRain").value), prior_7d_prcp_in: Number($("wiPrior").value) };
+  if (assumptionsBody()) body.assumptions = assumptionsBody();
+  if ($("wiDate").value) body.date = $("wiDate").value;
+  try {
+    const d = await api("/forecast/what-if", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    $("wiOut").innerHTML = `<div class="cards">${dayCard(d, "What-if")}</div>
+      <p class="small">The model also needs a recent complaint count. It used <b>${d.complaints_input}</b>,
+      the real count on ${d.complaints_input_date}. Rain earlier than the 7 days counts as 0.</p>`;
+  } catch (e) {
+    showError("What-if failed: " + e.message);
+  }
+}
+
+async function refreshData() {
+  $("refresh").disabled = true;
+  $("refreshMsg").textContent = "Downloading 311 and NOAA data and rebuilding daily.csv... (can take a minute)";
+  try {
+    const r = await api("/refresh", { method: "POST" });
+    const failed = r.steps.find((s) => !s.ok);
+    $("refreshMsg").textContent = failed
+      ? `Refresh failed at ${failed.script}: ${failed.output}`
+      : `Done. Data now ends ${r.data_last_date}. ${r.live_ready ? "Live forecast is ready." : "Still not enough for a live forecast."}`;
+    await loadHealth();
+    if (r.live_ready) document.querySelector("input[value=live]").checked = true;
+    await loadForecast();
+  } catch (e) {
+    $("refreshMsg").textContent = "Refresh failed: " + e.message;
+  }
+  $("refresh").disabled = false;
+}
+
+document.addEventListener("click", (ev) => {
+  const a = ev.target.closest("a[data-date]");
+  if (!a) return;
+  ev.preventDefault();
+  $("asof").value = a.dataset.date;
+  document.querySelector("input[value=replay]").checked = true;
+  loadForecast();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+});
+$("go").onclick = loadForecast;
+$("refresh").onclick = refreshData;
+$("wiGo").onclick = runWhatIf;
+$("applyA").onclick = loadForecast;
+$("resetA").onclick = () => { if (defaults) { fillAssumptions(defaults); loadForecast(); } };
+$("histDays").onchange = () => loadHistory(lastForecast && lastForecast.mode === "replay" ? lastForecast.horizon[1].date : null);
+$("logScale").onchange = $("histDays").onchange;
+$("moreEvents").onclick = (ev) => { ev.preventDefault(); showAllEvents = !showAllEvents; drawEvents(); };
+
+(async function start() {
+  try {
+    await loadHealth();
+  } catch (e) {
+    showError("Can't reach the API: " + e.message);
+    return;
+  }
+  await loadForecast();
+  loadEvents().catch((e) => showError("Events failed: " + e.message));
+})();
+</script>
+</body>
+</html>

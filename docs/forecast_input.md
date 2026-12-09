@@ -52,4 +52,11 @@ These are example forecast values captured on November 3, 2026. Actual values ch
 - Forecast rainfall is an estimate and should not be treated as observed rainfall.
 
 ## Intended Use
-The daily forecast totals can serve as inputs for the basement flooding prediction pipeline. The current script prints the values to Terminal; it does not yet export them to a CSV file or provide a Python function for other modules to import.
+The daily forecast totals are the live rain input for the basement flooding prediction pipeline. Running the script prints them. Other code imports the function:
+
+```python
+from src.data.forecast import daily_rain_forecast
+daily_rain_forecast()   # {date: inches} for today and the next two days
+```
+
+Days the NWS forecast doesn't reach are left out (not set to 0). The API uses this for `GET /forecast` (`nws_forecast()` in `api/service.py`). Forecast periods of any length (`PT6H`, `PT1H`, `P1D`, ...) are handled.
