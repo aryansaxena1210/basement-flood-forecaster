@@ -2,32 +2,46 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-#Real daily table from Person 2 (docs/data_contract.md). Until it is merged into this
-#branch, the API falls back to the fake sample and /health reports data_is_sample = true.
 DAILY_CSV = REPO_ROOT / "data" / "processed" / "daily.csv"
 SAMPLE_CSV = REPO_ROOT / "data" / "sample" / "daily_sample.csv"
+FLOOD_EVENTS_CSV = REPO_ROOT / "data" / "labels" / "flood_events.csv"
+MODEL_DIR = REPO_ROOT / "models" / "best_model"
+DASHBOARD_HTML = REPO_ROOT / "dashboard" / "index.html"
+
+RAW_311_JSON = REPO_ROOT / "data" / "raw" / "311" / "daily_counts_2018_now.json"
+RAW_NOAA_FILES = [
+    REPO_ROOT / "data" / "raw" / "noaa" / "ohare_2018_now.csv",
+    REPO_ROOT / "data" / "raw" / "noaa" / "midway_2018_now.csv",
+]
+LIVE_GAP_MAX_DAYS = 10
+
+REFRESH_SCRIPTS = ["src/data/fetch_311.py", "src/data/fetch_noaa.py", "src/data/build_daily.py"]
+REFRESH_TIMEOUT_SECONDS = 300
+FORECAST_TIMEOUT_SECONDS = 20
 
 TIMEZONE = "America/Chicago"
 
 #Forecast shape
 HORIZON_DAYS = 2  #decision 1: tomorrow and the day after
-RAIN_WINDOW_DAYS = 14  #decision 2: the longest rain window the model looks at
-
 HISTORY_DEFAULT_DAYS = 90
 HISTORY_MAX_DAYS = 3000  #the whole real file is about 2,800 days
-
-#Dollar assumptions PLACEHOLDERS
-#Every dollar field in /forecast is extra_calls x one of these.
-REVENUE_PER_CALL_USD = 300.0
-OVERTIME_COST_PER_CALL_USD = 120.0
 
 #Risk level, decided from predicted_calls: PLACEHOLDERS
 try:
     from src.data.flood_events import FLOOD_CUTOFF as HIGH_RISK_CALLS
 except ImportError:
     HIGH_RISK_CALLS = 100
-#A normal day is about 8. 30+ is roughly the busiest 6% of non-flood days in daily.csv.
 MEDIUM_RISK_CALLS = 30
+
+#Dollar amount assumptions
+SHARE_OF_COMPLAINTS = 0.05
+REVENUE_PER_JOB_USD = 4000.0
+JOBS_PER_CREW_PER_DAY = 2
+CREW_SIZE = 2
+SHIFT_HOURS = 10
+HOURLY_WAGE_USD = 22.0
+OVERTIME_MULTIPLIER = 1.5
+MAX_EXTRA_CREWS = 6
 
 #Browser access
 CORS_ORIGINS = ["*"]

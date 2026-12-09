@@ -1,10 +1,10 @@
-# API (Person 5)
+# API and Dashboard
 
-FastAPI backend. What each endpoint returns is in [`docs/api_contract.md`](../docs/api_contract.md).
+One FastAPI app serves both the dashboard and the JSON API. Contract: [`docs/api_contract.md`](../docs/api_contract.md). How forecasts become crews and dollars: [`docs/business_model.md`](../docs/business_model.md).
 
 ## Run it
 
-From the **repo root** (the code imports `api.` and `src.`, and reads `data/` from there). PowerShell:
+From the **repo root**. PowerShell:
 
 ```
 .venv\Scripts\activate
@@ -12,18 +12,21 @@ pip install -r requirements.txt
 uvicorn api.main:app --reload
 ```
 
-Open http://127.0.0.1:8000/docs. Every endpoint has a "Try it out" button.
+- **Dashboard:** http://127.0.0.1:8000
+- **API docs:** http://127.0.0.1:8000/docs
 
-Quick checks from a second PowerShell window:
+The status line at the top of the dashboard should say `Model: LightGBM Poisson...`. If it says `PLACEHOLDER`, the reason is shown next to it, usually that `lightgbm` isn't installed.
 
-```
-curl.exe http://127.0.0.1:8000/health
-curl.exe http://127.0.0.1:8000/forecast
-curl.exe "http://127.0.0.1:8000/history?days=7"
-Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/forecast/what-if -ContentType "application/json" -Body '{"prcp_in": 4.68, "prior_7d_prcp_in": 0.5, "date": "2023-07-02"}'
-```
+## Using the dashboard
 
-The last one replays the July 2, 2023 storm (4.68 in, 1,337 real complaints).
+- **Live vs. replay.**
+  - Live forecasts need `daily.csv` to reach yesterday. The committed file ends 2026-10-20, so the page opens on a replay and says why.
+  - Press **Refresh data** (needs internet, about a minute) to download new 311 and NOAA data. After that, Live works.
+  - The **Past storms** links and the **replay** links in the flood table show the model on real floods.
+- **Try a storm:** type in rain for any date.
+- **Business assumptions:** change any number and press Apply. All the money figures update.
+
+For a demo, open the page, click **Jul 2, 2023**, then try a what-if.
 
 ## Test it
 
@@ -31,31 +34,11 @@ The last one replays the July 2, 2023 storm (4.68 in, 1,337 real complaints).
 python -m pytest api/tests -q
 ```
 
-`test_service.py` checks the logic. `test_endpoints.py` checks the HTTP layer; it is skipped if `fastapi` or `httpx` isn't installed. One test needs the real `daily.csv` and is skipped on the sample.
+| File | Checks |
+|---|---|
+| `test_business.py` | The money math, with hand-worked numbers |
+| `test_rain_forecast.py` | Person 1's NWS parsing (no internet needed) |
+| `test_service.py` | Replay, live (fresh, stale, short gap), what-if, history, events, health, model fallback, refresh |
+| `test_endpoints.py` | Every endpoint over HTTP, including the dashboard page. Skipped without `fastapi`/`httpx`. |
 
-## What's real and what's a placeholder
-
-| Piece | Now | Becomes | Where to change it |
-|---|---|---|---|
-| Daily data | `data/processed/daily.csv` if it's there, else the **fake** `data/sample/daily_sample.csv`. `/health` shows which (`data_is_sample`), and `/forecast` warns in `notes`. | Person 2's `daily.csv` once `p2-311` is merged | `api/settings.py` |
-| Prediction | `StubPredictor`: the normal count for the month plus the typical jump for that much rain over 3 days, both measured from the daily table. Not a model. | Person 3's simple model (Wed Nov 4), then Person 4's best model (week 3) | `load_predictor()` in `api/predictor.py` |
-| Model inputs | `rain_features()`: rain over the last 1, 3, 7, 14 days, month, day of year | Whatever `docs/features.md` says, ideally by calling Person 3's own code | `api/predictor.py` |
-| Rain forecast | None, so 0 in is assumed and `notes` says so | Person 1's `src/data/forecast.py` (`docs/forecast_input.md`) | `no_rain_forecast()` in `api/service.py` |
-| Normal day (`baseline_calls`) | Median complaints on non-flood days in the same month | Person 3's seasonal baseline, so the API and report agree | `DailyTable.baseline()` in `api/data.py` |
-| Dollar amounts, risk cutoffs | Placeholders | Agreed numbers | `api/settings.py` |
-
-## Files
-
-- `main.py`: the FastAPI app and routes. Thin on purpose.
-- `service.py`: everything the endpoints answer. `predict_day()` is used by `/forecast`, `/forecast/what-if` and `/history`, so a new model changes all three.
-- `predictor.py`: the model goes here.
-- `data.py`: loads the daily table once.
-- `schemas.py`: response shapes. They are the contract in code; change `docs/api_contract.md` with them.
-- `settings.py`: every number someone might want to change.
-- `tests/`: `python -m pytest api/tests`.
-
-## Plugging in a model
-
-1. Write a class in `predictor.py` with `name` (string), `is_model = True`, and `predict(features: dict) -> float`.
-2. Return it from `load_predictor()`.
-3. Run the tests. `/health` should now show `model_loaded: true`.
+A few tests need the real `daily.csv` or `lightgbm`, and they say so when skipped.
